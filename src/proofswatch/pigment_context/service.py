@@ -78,7 +78,8 @@ def numeric_fields(values, limits):
 def transform(record, reference):
     fixed, absent=prepare_readings(record,reference.fill)
     normalized, physical, attention=numeric_fields(fixed,reference)
-    return FeatureVector(record.key,record.cohort,record.day,normalized,physical,absent,attention,record.outcome,record.observed,fixed)
+    return FeatureVector(record.key,record.cohort,record.day,normalized,physical,absent,attention,record.outcome,record.observed,fixed,
+                         getattr(record,'paper_batch',None),getattr(record,'paper_change',False))
 
 
 def transform_all(observations, reference):

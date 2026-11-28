@@ -49,3 +49,20 @@ def test_numeric_lower_bound_is_inclusive():
     assert number('4','quantity',4,10,integral=True) == 4
     with pytest.raises(ValueError, match='WHOLE_REQUIRED'):
         number('4.1','quantity',4,10,integral=True)
+
+
+def test_paper_change_requires_batch_regardless_of_order(observation):
+    ticket = {**observation, 'paper_change': True}
+    alone = load_samples([ticket], 96)
+    assert alone.entries == () and alone.issues[0].code == 'PAPER_BATCH_REQUIRED'
+    paired = load_samples([ticket, observation], 96)
+    assert [issue.code for issue in paired.issues] == ['PAPER_BATCH_REQUIRED']
+    # 同 key 的合法常规票仍被保留，缺批号换纸票不产生当班对象。
+    assert {entry.key for entry in paired.entries} == {observation['key']}
+    assert all(not entry.paper_change for entry in paired.entries)
+
+
+def test_paper_batch_is_nfkc_normalized_and_optional(observation):
+    tagged = read_assay({**observation, 'paper_batch': ' ＰＢ－７ '})
+    assert tagged.paper_batch == 'PB-7' and tagged.paper_change is False
+    assert read_assay(observation).paper_batch is None

@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 基材变化 | 差异定位和外推审查 | `src/proofswatch/supplier_cast/service.py` | `tests/test_supplier_cast.py` |
 | M7 | 复扫分派 | 硬规则与额度分配 | `src/proofswatch/swatch_rescan/service.py` | `tests/test_swatch_rescan.py` |
 | M8 | 签样落款 | 单据及额度证据 | `src/proofswatch/signoff_slip/service.py` | `tests/test_signoff_slip.py` |
+| M9 | 换纸放行 | 共同偏移、暂扣与补扫解除 | `src/proofswatch/paper_release/service.py` | `tests/test_paper_release.py` |
 
 ## 深度登记
 
@@ -30,3 +31,8 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/proofswatch/impression_reliability/service.py` | `tests/test_impression_reliability.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/proofswatch/proof_bayes/service.py` | `tests/test_proof_bayes.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/proofswatch/proof_bayes/service.py` | `tests/test_proof_bayes.py::test_mismatched_model_input_version_fails` |
+| TRAP-61 | 同批跨区共同偏移 | 至少两区同字段同时越线才暂扣，单区越线不放行拦截，低风险票也不能单独放行 | `src/proofswatch/paper_release/reference.py` | `tests/test_paper_release.py::test_cross_zone_common_offset_holds_low_risk_tickets` |
+| TRAP-62 | 只变作业区占比 | 区内读数未变则中位数位移为零，原预测和派单不变 | `src/proofswatch/paper_release/reference.py` | `tests/test_paper_release.py::test_cohort_share_change_with_same_readings_keeps_verdict` |
+| TRAP-63 | 换纸票缺纸批号 | 入站隔离转人工且工位账记零，不占工位 | `src/proofswatch/print_tickets/service.py` | `tests/test_paper_release.py::test_change_ticket_without_batch_is_isolated_and_coded` |
+| TRAP-64 | 补扫解除暂扣 | 受影响各区齐全且按冻结基准无偏移才放行，部分补扫或仍偏移继续暂扣 | `src/proofswatch/paper_release/service.py` | `tests/test_paper_release.py::test_complete_clean_rescan_releases_hold` |
+| TRAP-65 | 相同输入重算 | 放行结论与工位账确定、与导入顺序无关（入站行号除外） | `src/proofswatch/paper_release/service.py` | `tests/test_paper_release.py::test_input_order_does_not_move_verdicts_or_ledger` |

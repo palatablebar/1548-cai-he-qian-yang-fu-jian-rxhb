@@ -27,14 +27,17 @@ def number(value, field, minimum, maximum, *, integral=False):
     return int(reading)
 
 
-def row_label(form, name):
-    field=form.get(name)
-    if isinstance(field,str):
-        result=normalize('NFKC',field).strip()
+def text_label(value, field):
+    if isinstance(value,str):
+        result=normalize('NFKC',value).strip()
         if result and len(result)<=64 and result.isprintable():
             return result
-        raise MeasureIssue(name,'TEXT_INVALID')
-    raise MeasureIssue(name,'TEXT_REQUIRED')
+        raise MeasureIssue(field,'TEXT_INVALID')
+    raise MeasureIssue(field,'TEXT_REQUIRED')
+
+
+def row_label(form, name):
+    return text_label(form.get(name), name)
 
 
 def read_assay(document):
@@ -59,10 +62,18 @@ def read_assay(document):
         raise MeasureIssue('observed','INVALID_CENSOR_MARKER')
     readings={name:None if row.get(name) in ('',None) else number(row[name],name,lo,hi)
               for name,(_,_,lo,hi) in FIELDS.items()}
-    
+
     if len([valid for valid in readings.values() if valid is not None])<4:
         raise MeasureIssue('measurements','TOO_FEW_MEASURES')
-    return ProofswatchRecord(row_label(row,'key'),row_label(row,'cohort'),day,receipt,revision,end,grade,observed,**readings)
+    paper_change = row.get('paper_change', False)
+    if type(paper_change) is not bool:
+        raise MeasureIssue('paper_change','FLAG_REQUIRED')
+    raw_batch = row.get('paper_batch')
+    paper_batch = None if raw_batch in ('', None) else text_label(raw_batch, 'paper_batch')
+    if paper_change and paper_batch is None:
+        raise MeasureIssue('paper_batch','PAPER_BATCH_REQUIRED')
+    return ProofswatchRecord(row_label(row,'key'),row_label(row,'cohort'),day,receipt,revision,end,grade,observed,
+                             paper_batch=paper_batch, paper_change=paper_change, **readings)
 
 
 def load_samples(batch, as_of):

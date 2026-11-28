@@ -5,8 +5,8 @@ const code = document.body.dataset.endpoint;
 const endpoint = `/api/${code}`;
 const nav = [...document.querySelectorAll('[data-stage]')];
 let currentBatch = null;
-const order = {key:'单号',zone:'作业区',estimate:'估计',interval:'估计区间',state:'处置',cost:'用量',reason:'原因码',evidence:'处理依据',drivers:'主要影响项',missing:'缺测量',hits:'命中规则'};
-const visibleOrder = ['key','zone','estimate','state','cost'];
+const order = {key:'单号',zone:'作业区',estimate:'估计',interval:'估计区间',state:'处置',cost:'用量',reason:'原因码',evidence:'处理依据',drivers:'主要影响项',missing:'缺测量',hits:'命中规则',release:'换纸放行',release_reason:'放行原因'};
+const visibleOrder = ['key','zone','estimate','state','release','cost'];
 let ledger;
 let focus = 6;
 let currentItem;
@@ -49,7 +49,7 @@ function rowsTable(records, keys, options={}) {
                 link.type = 'button';
                 link.addEventListener('click', () => options.choose(value));
                 cell.append(link);
-            } else if (key === 'state') {
+            } else if (key === 'state' || key === 'release') {
                 const badge = node('span',value[key],'state');
                 badge.dataset.state = value[key];
                 cell.append(badge);
@@ -108,6 +108,13 @@ function showDetail() {
         const details = node('dl',undefined,'record-fields');
         Object.entries(order).forEach(([key,title]) => details.append(node('dt',title),node('dd',currentItem[key])));
         card.append(details);
+        if (currentItem.paper_change) {
+            const release = node('dl',undefined,'record-fields');
+            release.append(node('dt','纸批号'),node('dd',currentItem.paper_batch ?? '—'));
+            release.append(node('dt','当班签样放行'),node('dd',currentItem.release));
+            release.append(node('dt','放行依据'),node('dd',currentItem.release_reason));
+            card.append(node('h3','换纸批放行结论','inner-heading'),release);
+        }
         const plan = ledger.sections.find(section => section.operating_rows);
         const fieldNotes = plan?.operating_rows.filter(item => item['关联单据'] === currentItem.key);
         if (fieldNotes?.length) {
@@ -129,10 +136,21 @@ function showDetail() {
         }});
         card.append(plan);
     }
+    if (panel.batch_rows?.length) {
+        card.append(node('h3','纸批共同偏移与补扫状态','inner-heading'));
+        showTables(card,panel.batch_rows,{linkKey:'纸批号'});
+    }
+    if (panel.ledger_rows?.length) {
+        card.append(node('h3','换纸票工位账（不占工位）','inner-heading'));
+        showTables(card,panel.ledger_rows,{linkKey:'单号',choose: record => {
+            const ticket = ledger.rows.find(item => item.key === record['单号']);
+            if (ticket) inspect(ticket);
+        }});
+    }
     showTables(card,panel.records);
     if (panel.errors.length > 0) {
         const rejected = node('details',undefined,'rejected');
-        rejected.append(node('summary',`隔离 ${panel.errors.length} 条`));
+        rejected.append(node('summary',`转人工 / 隔离 ${panel.errors.length} 条`));
         showTables(rejected,panel.errors);
         card.append(rejected);
     }
@@ -151,7 +169,8 @@ function showQueue() {
     const sought = byId('filter').value.trim().toLocaleLowerCase('zh-CN');
     const state = byId('status-filter').value;
     const rows = ledger.rows.filter(item => (!state || item.state === state) &&
-          (!sought || [item.key,item.zone,item.reason,item.evidence].some(text => text.toLocaleLowerCase('zh-CN').includes(sought))));
+          (!sought || [item.key,item.zone,item.reason,item.evidence,item.release,item.release_reason,item.paper_batch]
+            .some(text => String(text ?? '').toLocaleLowerCase('zh-CN').includes(sought))));
     byId('row-count').textContent = `${rows.length}/${ledger.rows.length} 条`;
     byId('work-rows').replaceChildren(rows.length ? rowsTable(rows,visibleOrder,{labels:order,choose:inspect}) : node('p','当前条件下没有匹配单据','empty'));
 }

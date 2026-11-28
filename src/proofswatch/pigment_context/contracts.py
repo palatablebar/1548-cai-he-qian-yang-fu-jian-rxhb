@@ -37,6 +37,8 @@ class FeatureVector:
     outcome: float | None
     observed: bool
     input_values: tuple[float, ...]
+    paper_batch: str | None = None
+    paper_change: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,8 @@ from .impression_reliability import service as calibration_service
 from .supplier_cast import service as monitor_service
 from .swatch_rescan import service as dispatch_service
 from .signoff_slip import service as audit_service
+from .paper_release import service as paper_service
+from .paper_release.contracts import NO_PAPER_BATCH
 from .press_shifts import contracts as window_contract
 
 PRESET = Path(__file__).resolve().parents[2] / 'sample_data' / 'print_tickets_sample.json'
@@ -20,7 +22,8 @@ MODULES = (('print_tickets', '色样票'),
  ('impression_reliability', '色样核验'),
  ('supplier_cast', '基材变化'),
  ('swatch_rescan', '复扫分派'),
- ('signoff_slip', '签样落款'))
+ ('signoff_slip', '签样落款'),
+ ('paper_release', '换纸放行'))
 DISPLAY = {'title': '彩盒签样复检',
  'object_name': '色样票',
  'unit': '概率',
@@ -81,6 +84,29 @@ def replay_metrics(report):
     return result
 
 
+def paper_release_evidence(paper_report):
+    seats_by_key = {line.key: line.seats for line in paper_report.ledger}
+    verdict_rows = [{
+        '单号': item.key, '纸批号': item.paper_batch or '—', '作业区': item.cohort,
+        '放行结论': item.conclusion, '原因码': item.reason, '依据': item.detail,
+        '原处置': item.base_state, '占用工位': seats_by_key.get(item.key, 0),
+    } for item in paper_report.verdicts]
+    batch_rows = [{
+        '纸批号': batch.paper_batch, '跨区': '、'.join(batch.cohorts),
+        '共同偏移': '是' if batch.shared_offset else '否',
+        '拟合同区可比': '是' if batch.fit_comparable else '否',
+        '受影响区': '、'.join(batch.affected_zones) or '—',
+        '补扫齐全': '是' if batch.rescan_complete else '否',
+        '补扫无偏移': '是' if batch.rescan_clean else '否',
+    } for batch in paper_report.batches]
+    ledger_rows = [{
+        '单号': line.key, '纸批号': line.paper_batch or '—', '作业区': line.cohort,
+        '工位账处置': line.ledger_state, '占用工位': line.seats, '说明': line.note,
+    } for line in paper_report.ledger if line.ledger_state in
+        ('换纸转人工', '换纸暂扣', '随批放行')]
+    return verdict_rows, batch_rows, ledger_rows
+
+
 def worksheet(documents, as_of):
     if type(as_of)!=int or as_of < 91 or as_of > 3650:
         raise ValueError('工日参数必须为 91–3650')
@@ -105,7 +131,7 @@ def calibrate_cell(source, oversight):
     return parameters,verified,output
 
 
-def execute(documents, capacity=12, mode='balanced', *, as_of=96):
+def execute(documents, capacity=12, mode='balanced', *, as_of=96, rescans=()):
     intake, windows, state = worksheet(documents,as_of)
     features = feature_service.transform_windows(windows,state)
     kernel, fitted_calibration, (recent, shift) = calibrate_cell(features, state)
@@ -115,6 +141,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     drift=monitor_service.scan_current(previous,features.live,state.fingerprint)
     coverage=monitor_service.coverage_by_group(features.calibration,features.live)
     allocation=dispatch_service.plan_jobs(checked_live,drift.domain,capacity,mode)
+    paper_report=paper_service.build_paper_release(features.train,features.live,allocation,tuple(rescans))
     closed=audit_service.close_batch(documents,intake,windows,allocation,state.fingerprint,kernel.name,mode)
     performance=calibration_service.performance(evaluated)
     states = dict(closed.totals.states)
@@ -127,6 +154,17 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     ]
     vectors = {item.key: item for item in features.live}
     row_list = rows_for(allocation, scored, vectors)
+    verdict_by_key = {item.key: item for item in paper_report.verdicts}
+    for row in row_list:
+        verdict = verdict_by_key.get(row['key'])
+        row['paper_batch'] = verdict.paper_batch if verdict else vectors[row['key']].paper_batch
+        row['paper_change'] = vectors[row['key']].paper_change
+        if verdict is None:
+            row['release'] = '—'
+            row['release_reason'] = '—'
+        else:
+            row['release'] = verdict.conclusion
+            row['release_reason'] = verdict.reason
     operating_rows = dispatch_service.operating_ledger(row_list)
     overtime = calibration_service.boundary_diagnostics(evaluated, 0.51)
     sector = calibration_service.sector_replay(evaluated, 0.51)
@@ -160,10 +198,25 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         row['joint_experiments'] = feature_service.render_joint_experiments(current,state,estimate)
     details[7]['records'].extend(audit_service.site_checklist(row_list))
     details[7]['records'].extend(audit_service.intervention_summary(row_list))
+    verdict_rows, batch_rows, paper_ledger_rows = paper_release_evidence(paper_report)
+    manual_paper = [issue.evidence() for issue in intake.issues if issue.code == 'PAPER_BATCH_REQUIRED']
+    held_count = sum(item.conclusion == '暂扣' for item in paper_report.verdicts)
+    released_paper = sum(item.conclusion == '放行' for item in paper_report.verdicts)
+    details.append(stage_at(
+        8, f'换纸批放行 {released_paper} 张、暂扣 {held_count} 张、转人工 {len(manual_paper)} 张',
+        verdict_rows + batch_rows + paper_ledger_rows, manual_paper))
+    details[8]['batch_rows'] = batch_rows
+    details[8]['ledger_rows'] = paper_ledger_rows
+    paper_seats = sum(line.seats for line in paper_report.ledger
+                      if line.ledger_state in ('换纸转人工', '换纸暂扣', '随批放行'))
     overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'sample_hash': closed.batch_hash,
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
               'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()),
+              'paper_release': {'reference_signature': paper_report.reference_signature,
+                                'verdicts': verdict_rows, 'batches': batch_rows,
+                                'ledger': paper_ledger_rows, 'paper_seats': paper_seats,
+                                'manual_intake': manual_paper},
               'measures': {'cyan_shift': ('青版密度偏差', '0.01D'),
  'magenta_shift': ('品红密度偏差', '0.01D'),
  'register_um': ('套准偏差', 'μm'),

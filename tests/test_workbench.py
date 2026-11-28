@@ -1,8 +1,12 @@
+import json
+from pathlib import Path
+
 import pytest
 from proofswatch.entry import app
 from proofswatch.pipeline import execute, open_fixture, preview
 
 ROUTE = '/api/proofswatch'
+PAPER_FIXTURE = Path(__file__).resolve().parents[1] / 'sample_data' / 'paper_change_sample.json'
 
 
 def test_preset_workbench_has_real_business_rows():
@@ -58,4 +62,35 @@ def test_changed_profile_fetches_matching_stage():
 @pytest.mark.parametrize('capacity',[0,True,61,None,'8',3.5])
 def test_capacity_type_check(capacity):
     response = app.test_client().post(ROUTE+'/run',json={'capacity':capacity})
+    assert response.status_code == 422
+
+
+def test_paper_release_stage_is_queryable():
+    document = json.loads(PAPER_FIXTURE.read_text(encoding='utf-8'))
+    response = app.test_client().post(ROUTE+'/run', json={
+        'records': document['records'], 'as_of': document['as_of'],
+        'rescans': document['rescans']})
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload['sections'][8]['key'] == 'paper_release'
+    assert payload['paper_release']['paper_seats'] == 0
+    verdict = {row['单号']: row for row in payload['paper_release']['verdicts']}
+    assert verdict['PB-2101']['放行结论'] == '放行'
+    stage = app.test_client().get(ROUTE+'/stages/paper_release')
+    assert stage.status_code == 200
+
+
+def test_missing_paper_batch_turns_manual_without_seat():
+    document = json.loads(PAPER_FIXTURE.read_text(encoding='utf-8'))
+    payload = app.test_client().post(ROUTE+'/run', json={
+        'records': document['records'], 'as_of': document['as_of']}).get_json()
+    manual = payload['sections'][8]['errors']
+    assert any(row['原因'] == 'PAPER_BATCH_REQUIRED' for row in manual)
+    paper_ledger = payload['paper_release']['ledger']
+    assert all(line['占用工位'] == 0 for line in paper_ledger)
+    assert payload['paper_release']['paper_seats'] == 0
+
+
+def test_invalid_rescan_payload_is_rejected():
+    response = app.test_client().post(ROUTE+'/run', json={'rescans': []})
     assert response.status_code == 422

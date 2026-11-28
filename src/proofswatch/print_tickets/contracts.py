@@ -32,10 +32,12 @@ class ProofswatchRecord:
     moisture: float | None
     ink_c: float | None
     image_blocks: float | None
+    paper_batch: str | None = None
+    paper_change: bool = False
 
     def signature(self):
         return (self.key, self.cohort, self.day, self.revision, self.result_day, self.outcome, self.observed,
-                *(getattr(self, key) for key in FIELDS))
+                *(getattr(self, key) for key in FIELDS), self.paper_batch, self.paper_change)
 
 
 @dataclass(frozen=True, slots=True)

@@ -23,6 +23,28 @@ def seating(quantity, mode):
     return quantity,mode
 
 
+def parse_rescans(payload):
+    from .paper_release.contracts import RescanRecord
+    from .pigment_context.contracts import RAW_KEYS
+    if payload in ((), None):
+        return ()
+    if not isinstance(payload, list) or not payload or len(payload) > 500:
+        raise ValueError('补扫记录应为 1–500 条的数组')
+    records = []
+    for item in payload:
+        if not isinstance(item, dict) or set(item) != {'paper_batch', 'zone', 'field', 'after'}:
+            raise ValueError('补扫记录字段应为 paper_batch、zone、field、after')
+        if not isinstance(item['paper_batch'], str) or not isinstance(item['zone'], str) \
+                or item['field'] not in RAW_KEYS:
+            raise ValueError('补扫记录的纸批号、作业区或字段不合法')
+        after = item['after']
+        if type(after) not in (int, float) or isinstance(after, bool):
+            raise ValueError('补扫读数必须是数值')
+        records.append(RescanRecord(item['paper_batch'].strip(), item['zone'].strip(),
+                                    item['field'], float('nan'), float(after), False))
+    return tuple(records)
+
+
 @routes.route('/')
 def home():
     return render_template('desk.html',display=DISPLAY,modules=MODULES)
@@ -47,14 +69,17 @@ def run_case():
     if not isinstance(request_data,dict):
         return failure('请求体应为 JSON 对象')
     fields=set(request_data)
-    if fields-{'capacity','strategy','records','as_of'}:
+    if fields-{'capacity','strategy','records','as_of','rescans'}:
         return failure('包含不支持的字段')
     try:
         stock,method=seating(request_data.get('capacity',12),request_data.get('strategy','balanced'))
+        rescans=parse_rescans(request_data.get('rescans',()))
         if 'records' in fields:
-            return execute(request_data['records'],stock,method,as_of=request_data.get('as_of',96))
+            return execute(request_data['records'],stock,method,as_of=request_data.get('as_of',96),rescans=rescans)
         if 'as_of' in fields:
             raise ValueError('调整截止日时需一并提交单据')
+        if rescans:
+            raise ValueError('补扫记录需与单据一并提交')
         return CACHE(stock,method)
     except ValueError as invalid:
         return failure(str(invalid))
@@ -107,7 +132,8 @@ def main():
             limits=seating(action.capacity,action.strategy)
             if action.input is not None:
                 batch=open_fixture(action.input)
-                result=execute(batch['records'],*limits,as_of=batch.get('as_of',96))
+                result=execute(batch['records'],*limits,as_of=batch.get('as_of',96),
+                               rescans=parse_rescans(batch.get('rescans',())))
             else:
                 result=CACHE(*limits)
             text=json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2)+'\n'
